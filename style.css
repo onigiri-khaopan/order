@@ -41,3 +41,10 @@ input:focus, textarea:focus, select:focus { outline: 2px solid #f3d8cc; border-c
 table { width: 100%; border-collapse: collapse; }
 td { padding: 6px 0; }
 td.num { text-align: right; }
+.pp-head { background: #1b3c6e; color: #fff; font-weight: 700; font-size: 14px; border-radius: 10px 10px 0 0; padding: 7px; margin: 4px auto 0; max-width: 260px; }
+canvas.qr { display: block; margin: 0 auto; width: 240px; height: 240px; border: 10px solid #fff; outline: 1px solid var(--line); }
+.amount { font-size: 26px; font-weight: 700; margin: 8px 0 2px; }
+.btn.ghost { background: #fff; color: var(--ink); border: 1px solid var(--line); margin-top: 6px; }
+label.btn { color: #fff; font-size: 16px; margin: 0; }
+.tag { display: inline-block; font-size: 12px; padding: 2px 9px; border-radius: 99px; font-weight: 600; }
+.tag.ok { background: #dcefe3; color: var(--green); } .tag.wait { background: #fbe8c8; color: #8a5a00; } .tag.bad { background: #f6dcd5; color: var(--bad); }

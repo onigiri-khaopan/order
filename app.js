@@ -4,7 +4,7 @@ import { SUPABASE_URL, SUPABASE_KEY } from './config.js';
 const db = createClient(SUPABASE_URL, SUPABASE_KEY, { auth: { persistSession: false } });
 const app = document.getElementById('app');
 const LINE_OA = 'https://line.me/R/ti/p/@830dlfjy';
-const DEPOSIT_FROM = 10;
+const SLIP_FN = SUPABASE_URL + '/functions/v1/order-slip';
 
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const baht = (v) => Number(v).toLocaleString('th-TH', { maximumFractionDigits: 2 });
@@ -16,6 +16,8 @@ const addDays = (iso, n) => { const [y, m, d] = iso.split('-').map(Number); cons
 let menu = [], qty = {}, minDate = '';
 
 async function load() {
+  const tok = new URLSearchParams(location.search).get('o');
+  if (tok) return showOrder(tok);
   const { data, error } = await db.rpc('public_menu');
   if (error || !data?.length) {
     app.innerHTML = `<div class="card center"><p>ตอนนี้โหลดเมนูไม่ได้</p><p class="muted small">ลองใหม่อีกครั้ง หรือทักแชทร้านได้เลย</p><a class="btn line block" href="${LINE_OA}">ทักแชทร้านใน LINE</a></div>`;
@@ -42,7 +44,7 @@ function render() {
       <input id="time" maxlength="30" placeholder="เช่น 12:00 หรือ ช่วงพักเที่ยง">
       <label for="place">ที่อยู่ / จุดรับ</label>
       <textarea id="place" maxlength="200" placeholder="เช่น หน้าคณะ… ตึก… หรือแชร์โลเคชันในแชท LINE ทีหลังก็ได้"></textarea>
-      <ul class="rules"><li>สั่งก่อน 20:00 รับได้วันถัดไป</li><li>สั่ง ${DEPOSIT_FROM} ชิ้นขึ้นไป ขอมัดจำ 50% ร้านจะทักไปแจ้งเลขบัญชี</li></ul>
+      <ul class="rules"><li>สั่งก่อน 20:00 รับได้วันถัดไป</li><li>จ่ายเต็มจำนวนผ่านพร้อมเพย์ก่อน ร้านถึงจะเริ่มทำ (แนบสลิปภายใน 30 นาที)</li></ul>
     </div>
     <div class="card">
       <h2>ข้อมูลผู้สั่ง</h2>
@@ -54,7 +56,7 @@ function render() {
       <input id="note" maxlength="100">
       <div class="err" id="err" hidden></div>
     </div>
-    <div class="bar"><div class="in"><div class="sum" id="sum"></div><button class="btn" id="send">ส่งออเดอร์</button></div></div>`;
+    <div class="bar"><div class="in"><div class="sum" id="sum"></div><button class="btn" id="send">ไปจ่ายเงิน →</button></div></div>`;
 
   const update = () => {
     let n = 0, t = 0;
@@ -85,27 +87,103 @@ async function submit() {
     p_customer: name, p_contact: contact, p_pickup_date: $('date').value, p_pickup_time: $('time').value.trim(),
     p_note: [place && `ที่อยู่/จุดรับ: ${place}`, note].filter(Boolean).join(' • '), p_items: items,
   });
-  if (error) { btn.disabled = false; btn.textContent = 'ส่งออเดอร์'; return showErr(error.message || 'ส่งไม่สำเร็จ ลองใหม่อีกครั้ง'); }
-  done(data, items, name, $('time').value.trim());
+  if (error) { btn.disabled = false; btn.textContent = 'ไปจ่ายเงิน →'; return showErr(error.message || 'ส่งไม่สำเร็จ ลองใหม่อีกครั้ง'); }
+  history.replaceState(null, '', '?o=' + data.token);
+  showOrder(data.token);
 }
 
-function done(res, items, name, time) {
-  const lines = items.map((i) => { const m = menu.find((x) => x.id === i.id); return { name: m.name, qty: i.qty, sub: i.qty * m.price }; });
-  const summary = `ออเดอร์ #${res.id}\nชื่อ: ${name}\nรับ: ${dateLabel(res.pickup_date)}${time ? ' ' + time : ''}\n${lines.map((l) => `${l.name} ×${l.qty}`).join('\n')}\nรวม ${baht(res.total)} บาท`;
+// ---------- หน้าจ่ายเงิน / สถานะออเดอร์ ----------
+let pollTimer = null, tickTimer = null;
+async function showOrder(token) {
+  clearTimeout(pollTimer); clearInterval(tickTimer);
   document.querySelector('.bar')?.remove();
+  const { data: o, error } = await db.rpc('order_status', { p_token: token });
+  if (error || !o) {
+    app.innerHTML = `<div class="card center"><p>ไม่พบออเดอร์นี้</p><a class="btn block" href="./">สั่งใหม่</a></div>`;
+    return;
+  }
+  const when = `${dateLabel(o.pickup_date)}${o.pickup_time ? ' ' + esc(o.pickup_time) : ''}`;
+  const table = `<table>${(o.items || []).map((l) => `<tr><td>${esc(l.name)} ×${l.qty}</td><td class="num">${baht(l.sub)}</td></tr>`).join('')}
+    <tr><td><b>รวม</b></td><td class="num"><b>${baht(o.total)} บาท</b></td></tr></table>`;
+  const lineSummary = `ออเดอร์ #${o.id}\nชื่อ: ${o.customer}\nรับ: ${dateLabel(o.pickup_date)}${o.pickup_time ? ' ' + o.pickup_time : ''}\n${(o.items || []).map((l) => `${l.name} ×${l.qty}`).join('\n')}\nรวม ${baht(o.total)} บาท\n${location.href}`;
+  const lineBtn = `<a class="btn line block" href="https://line.me/R/oaMessage/@830dlfjy/?${encodeURIComponent(lineSummary)}">ทักแชทร้านใน LINE</a>`;
+  const keep = `<p class="center small muted">เก็บลิงก์หน้านี้ไว้ (บุ๊กมาร์กหรือแคปหน้าจอ) เปิดดูสถานะออเดอร์ได้ตลอด</p>`;
+
+  if (o.pay === 'awaiting' || o.pay === 'expired') {
+    const expired = o.pay === 'expired';
+    app.innerHTML = `
+      <div class="card center">
+        <h2>ออเดอร์ #${o.id} • จ่าย ${baht(o.total)} บาท</h2>
+        <div class="pp-head">Thai QR Payment · PromptPay</div>
+        <canvas id="qr" class="qr" width="240" height="240" aria-label="QR พร้อมเพย์ ${baht(o.total)} บาท"></canvas>
+        <div class="amount">${baht(o.total)} บาท</div>
+        <p class="small">สแกนด้วยแอปธนาคารไหนก็ได้ ยอดใส่ไว้ให้แล้ว<br>จ่ายบนมือถือเครื่องนี้: กด "บันทึก QR" แล้วเปิดรูปในแอปธนาคาร</p>
+        <a class="btn ghost block" id="saveQr" download="khaopan-order-${o.id}.png">บันทึก QR</a>
+        <p class="small ${expired ? 'err' : 'muted'}" id="left"></p>
+      </div>
+      <div class="card">
+        <h2>โอนแล้ว แนบสลิปตรงนี้</h2>
+        <label class="btn block" for="slip">📎 เลือกรูปสลิป</label>
+        <input type="file" id="slip" accept="image/*" hidden>
+        <div class="err" id="err" hidden></div>
+      </div>
+      <div class="card small">${table}<p>รับ${esc(when)}</p></div>
+      ${lineBtn}${keep}`;
+    const mod = await import('https://esm.sh/qrcode@1.5.4');
+    const QR = mod.default || mod;
+    const cv = document.getElementById('qr');
+    await QR.toCanvas(cv, o.qr, { width: 240, margin: 1, errorCorrectionLevel: 'M' });
+    document.getElementById('saveQr').href = cv.toDataURL('image/png');
+    const left = document.getElementById('left');
+    const tick = () => {
+      const ms = new Date(o.expires_at) - Date.now();
+      if (ms <= 0) { left.className = 'small err'; left.textContent = 'เกิน 30 นาทีแล้ว ถ้าโอนแล้วยังแนบสลิปได้ ร้านจะเช็คให้ ถ้ายังไม่โอน กรุณาทักแชทร้านก่อน'; clearInterval(tickTimer); return; }
+      const m = Math.floor(ms / 60000), s = Math.floor(ms / 1000) % 60;
+      left.textContent = `แนบสลิปภายใน ${m}:${String(s).padStart(2, '0')} นาที`;
+    };
+    tick(); tickTimer = setInterval(tick, 1000);
+    document.getElementById('slip').onchange = (e) => uploadSlip(token, e.target.files[0]);
+    return;
+  }
+
+  const states = {
+    slip: ['🧾', 'ได้รับสลิปแล้ว', 'รอร้านเช็คยอด', 'wait', 'ร้านเช็คยอดแล้วจะกดยืนยัน หน้านี้จะเปลี่ยนเป็น ✅ เอง'],
+    paid: ['✅', 'ร้านยืนยันแล้ว', `ชำระแล้ว ${baht(o.total)} บาท`, 'ok', 'ร้านได้รับเงินแล้ว เตรียมทำให้ตามวันรับ'],
+    cancelled: ['❌', 'ออเดอร์นี้ถูกยกเลิก', 'ยกเลิก', 'bad', 'ถ้ามีคำถามทักแชทร้านได้เลย'],
+  };
+  let [icon, title, tag, cls, sub] = states[o.pay] || states.slip;
+  if (o.status === 'picked') [icon, title, tag, cls, sub] = ['🍙', 'รับของแล้ว ขอบคุณครับ', 'เสร็จสิ้น', 'ok', ''];
+  else if (o.status === 'cancelled') [icon, title, tag, cls, sub] = states.cancelled;
   app.innerHTML = `
     <div class="card">
-      <div class="ok-icon">✅</div>
-      <h2 class="center">ส่งออเดอร์แล้ว</h2>
-      <p class="center muted small">เลขออเดอร์ #${res.id} • ร้านจะทักกลับเพื่อยืนยันใน LINE</p>
-      <table>${lines.map((l) => `<tr><td>${esc(l.name)} ×${l.qty}</td><td class="num">${baht(l.sub)}</td></tr>`).join('')}
-        <tr><td><b>รวม</b></td><td class="num"><b>${baht(res.total)} บาท</b></td></tr></table>
-      <p class="small">รับ${esc(dateLabel(res.pickup_date))}${time ? ' ' + esc(time) : ''}</p>
-      ${res.pieces >= DEPOSIT_FROM ? `<p class="small">ออเดอร์นี้ ${res.pieces} ชิ้น ขอมัดจำ 50% (${baht(res.total / 2)} บาท) ร้านจะส่งเลขบัญชีให้ในแชท</p>` : ''}
+      <div class="ok-icon">${icon}</div>
+      <h2 class="center">${title}</h2>
+      <p class="center small muted">ออเดอร์ #${o.id} • <span class="tag ${cls}">${tag}</span></p>
+      ${table}
+      <p class="small">รับ${esc(when)}</p>
+      ${sub ? `<p class="small muted">${sub}</p>` : ''}
     </div>
-    <a class="btn line block" href="https://line.me/R/oaMessage/@830dlfjy/?${encodeURIComponent(summary)}">ส่งสรุปออเดอร์ให้ร้านใน LINE</a>
-    <p class="center small muted">กดแล้วแชทร้านจะเปิดพร้อมข้อความสรุป กดส่งได้เลย ร้านจะยืนยันได้เร็วขึ้น</p>
+    ${lineBtn}${keep}
     <p class="center"><a href="./" class="small">สั่งเพิ่มอีกออเดอร์</a></p>`;
+  if (o.pay === 'slip' && o.status !== 'cancelled') pollTimer = setTimeout(() => showOrder(token), 20000);
+}
+
+async function uploadSlip(token, file) {
+  const err = document.getElementById('err');
+  if (!file) return;
+  err.hidden = true;
+  if (file.size > 6 * 1024 * 1024) { err.textContent = 'รูปใหญ่เกิน 6 MB'; err.hidden = false; return; }
+  const lbl = document.querySelector('label[for="slip"]');
+  lbl.textContent = 'กำลังส่งสลิป…';
+  const fd = new FormData(); fd.append('token', token); fd.append('file', file);
+  try {
+    const r = await fetch(SLIP_FN, { method: 'POST', body: fd });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(j.error || 'ส่งไม่สำเร็จ ลองใหม่อีกครั้ง');
+    showOrder(token);
+  } catch (e) {
+    lbl.textContent = '📎 เลือกรูปสลิป'; err.textContent = e.message; err.hidden = false;
+  }
 }
 
 load();
