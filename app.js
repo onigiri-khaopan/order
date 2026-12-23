@@ -44,7 +44,7 @@ function render() {
       <input id="time" maxlength="30" placeholder="เช่น 12:00 หรือ ช่วงพักเที่ยง">
       <label for="place">ที่อยู่ / จุดรับ</label>
       <textarea id="place" maxlength="200" placeholder="เช่น หน้าคณะ… ตึก… หรือแชร์โลเคชันในแชท LINE ทีหลังก็ได้"></textarea>
-      <ul class="rules"><li>สั่งก่อน 20:00 รับได้วันถัดไป</li><li>จ่ายเต็มจำนวนผ่านพร้อมเพย์ก่อน ร้านถึงจะเริ่มทำ (แนบสลิปภายใน 30 นาที)</li></ul>
+      <ul class="rules"><li>สั่งก่อน 20:00 รับได้วันถัดไป</li></ul>
     </div>
     <div class="card">
       <h2>ข้อมูลผู้สั่ง</h2>
@@ -54,6 +54,11 @@ function render() {
       <input id="contact" maxlength="60" placeholder="ไว้ให้ร้านติดต่อกลับ">
       <label for="note">หมายเหตุ (ถ้ามี)</label>
       <input id="note" maxlength="100">
+    </div>
+    <div class="card">
+      <h2>วิธีจ่ายเงิน</h2>
+      <label class="pay-opt"><input type="radio" name="pay" value="promptpay" checked><span><b>โอนพร้อมเพย์ตอนนี้</b><br><span class="small muted">สแกน QR แล้วแนบสลิปภายใน 30 นาที ร้านเริ่มทำเมื่อได้รับสลิป</span></span></label>
+      <label class="pay-opt"><input type="radio" name="pay" value="cash"><span><b>จ่ายเงินสดตอนรับของ</b><br><span class="small muted">ร้านจะกดรับออเดอร์ก่อน ดูสถานะได้ในหน้าออเดอร์</span></span></label>
       <div class="err" id="err" hidden></div>
     </div>
     <div class="bar"><div class="in"><div class="sum" id="sum"></div><button class="btn" id="send">ไปจ่ายเงิน →</button></div></div>`;
@@ -70,6 +75,7 @@ function render() {
   update();
 
   document.getElementById('send').onclick = submit;
+  app.querySelectorAll('input[name="pay"]').forEach((r) => (r.onchange = () => { document.getElementById('send').textContent = r.value === 'cash' ? 'สั่งเลย →' : 'ไปจ่ายเงิน →'; }));
 }
 
 async function submit() {
@@ -82,11 +88,12 @@ async function submit() {
   if (!contact) return showErr('กรุณาใส่ชื่อ LINE หรือเบอร์โทร ให้ร้านติดต่อกลับได้');
   const items = menu.filter((m) => qty[m.id] > 0).map((m) => ({ id: m.id, qty: qty[m.id] }));
   const place = $('place').value.trim(), note = $('note').value.trim(), time = $('time').value.trim(), date = $('date').value;
-  if (!(await review({ items, name, contact, date, time, place, note }))) return;
+  const pay = document.querySelector('input[name="pay"]:checked')?.value || 'promptpay';
+  if (!(await review({ items, name, contact, date, time, place, note, pay }))) return;
   btn.disabled = true; btn.textContent = 'กำลังส่ง…';
   const { data, error } = await db.rpc('place_order', {
     p_customer: name, p_contact: contact, p_pickup_date: $('date').value, p_pickup_time: $('time').value.trim(),
-    p_note: [place && `ที่อยู่/จุดรับ: ${place}`, note].filter(Boolean).join(' • '), p_items: items,
+    p_note: [place && `ที่อยู่/จุดรับ: ${place}`, note].filter(Boolean).join(' • '), p_items: items, p_pay: pay,
   });
   if (error) { btn.disabled = false; btn.textContent = 'ไปจ่ายเงิน →'; return showErr(error.message || 'ส่งไม่สำเร็จ ลองใหม่อีกครั้ง'); }
   history.replaceState(null, '', '?o=' + data.token);
@@ -94,7 +101,7 @@ async function submit() {
 }
 
 // หน้าต่างให้ลูกค้าเช็คออเดอร์ก่อนกดยืนยัน คืน true ถ้ากดยืนยัน
-function review({ items, name, contact, date, time, place, note }) {
+function review({ items, name, contact, date, time, place, note, pay }) {
   return new Promise((resolve) => {
     const lines = items.map((i) => { const m = menu.find((x) => x.id === i.id); return { name: m.name, qty: i.qty, sub: i.qty * m.price }; });
     const total = lines.reduce((t, l) => t + l.sub, 0), n = lines.reduce((t, l) => t + l.qty, 0);
@@ -104,9 +111,9 @@ function review({ items, name, contact, date, time, place, note }) {
       <h2 id="rvT">เช็คออเดอร์ก่อนยืนยัน</h2>
       <table>${lines.map((l) => `<tr><td>${esc(l.name)} ×${l.qty}</td><td class="num">${baht(l.sub)}</td></tr>`).join('')}
         <tr><td><b>รวม ${n} ชิ้น</b></td><td class="num"><b>${baht(total)} บาท</b></td></tr></table>
-      <p class="small"><b>รับ</b> ${esc(dateLabel(date))}${time ? ' ' + esc(time) : ''}${place ? `<br><b>ที่อยู่/จุดรับ</b> ${esc(place)}` : ''}<br><b>ชื่อ</b> ${esc(name)} • ${esc(contact)}${note ? `<br><b>หมายเหตุ</b> ${esc(note)}` : ''}</p>
-      <p class="small muted">กดยืนยันแล้วจะได้ QR พร้อมเพย์ยอด ${baht(total)} บาท โอนแล้วแนบสลิปภายใน 30 นาที ร้านถึงจะเริ่มทำ</p>
-      <button class="btn block" id="rvOk">ยืนยันสั่ง และไปจ่ายเงิน</button>
+      <p class="small"><b>รับ</b> ${esc(dateLabel(date))}${time ? ' ' + esc(time) : ''}${place ? `<br><b>ที่อยู่/จุดรับ</b> ${esc(place)}` : ''}<br><b>ชื่อ</b> ${esc(name)} • ${esc(contact)}${note ? `<br><b>หมายเหตุ</b> ${esc(note)}` : ''}<br><b>จ่ายเงิน</b> ${pay === 'cash' ? 'เงินสดตอนรับของ' : 'โอนพร้อมเพย์ตอนนี้'}</p>
+      <p class="small muted">${pay === 'cash' ? 'กดยืนยันแล้วออเดอร์จะส่งถึงร้าน ร้านกดรับออเดอร์แล้วหน้าออเดอร์จะขึ้นว่ายืนยันแล้ว' : `กดยืนยันแล้วจะได้ QR พร้อมเพย์ยอด ${baht(total)} บาท โอนแล้วแนบสลิปภายใน 30 นาที ร้านถึงจะเริ่มทำ`}</p>
+      <button class="btn block" id="rvOk">${pay === 'cash' ? 'ยืนยันสั่ง' : 'ยืนยันสั่ง และไปจ่ายเงิน'}</button>
       <button class="btn ghost block" id="rvBack">กลับไปแก้</button>
     </div>`;
     document.body.appendChild(box);
@@ -190,6 +197,7 @@ async function showOrder(token) {
   }
 
   const states = {
+    cash_wait: ['📨', 'ส่งออเดอร์ถึงร้านแล้ว', 'รอร้านรับออเดอร์', 'wait', 'จ่ายเงินสดตอนรับของ ร้านกดรับออเดอร์แล้วหน้านี้จะเปลี่ยนเป็น ✅ เอง'],
     slip: ['🧾', 'ได้รับสลิปแล้ว', 'รอร้านเช็คยอด', 'wait', 'ร้านเช็คยอดแล้วจะกดยืนยัน หน้านี้จะเปลี่ยนเป็น ✅ เอง'],
     cash: ['✅', 'ร้านรับออเดอร์แล้ว', `จ่ายเงินสด ${baht(o.total)} บาท ตอนรับ`, 'ok', 'เตรียมเงินสดไว้ตอนมารับของได้เลย'],
     paid: ['✅', 'ร้านยืนยันแล้ว', `ชำระแล้ว ${baht(o.total)} บาท`, 'ok', 'ร้านได้รับเงินแล้ว เตรียมทำให้ตามวันรับ'],
@@ -209,7 +217,7 @@ async function showOrder(token) {
     </div>
     ${lineBtn}${keep}
     <p class="center"><a href="./" class="small">สั่งเพิ่มอีกออเดอร์</a></p>`;
-  if (o.pay === 'slip' && o.status !== 'cancelled') pollTimer = setTimeout(() => showOrder(token), 20000);
+  if ((o.pay === 'slip' || o.pay === 'cash_wait') && o.status !== 'cancelled') pollTimer = setTimeout(() => showOrder(token), 20000);
 }
 
 // ย่อรูปเป็น JPEG ไม่เกิน 1000px (ไฟล์เล็ก ส่งเร็ว และเซิร์ฟเวอร์อ่าน QR ได้)

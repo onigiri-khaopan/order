@@ -52,3 +52,6 @@ label.btn { color: #fff; font-size: 16px; margin: 0; }
 .modal .sheet { background: #fff; width: 100%; max-width: 520px; border-radius: 18px 18px 0 0; padding: 18px 16px calc(16px + env(safe-area-inset-bottom)); max-height: 90vh; overflow: auto; }
 .modal .btn { margin-top: 8px; }
 .slip-img { display: block; max-width: 100%; max-height: 360px; margin: 0 auto 6px; border: 1px solid var(--line); border-radius: 10px; }
+.pay-opt { display: flex; gap: 10px; align-items: flex-start; border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px; margin: 8px 0 0; color: var(--ink); cursor: pointer; }
+.pay-opt input { width: auto; margin-top: 4px; accent-color: var(--accent); }
+.pay-opt:has(input:checked) { border-color: var(--accent); background: #fdf1ec; }
