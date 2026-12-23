@@ -48,3 +48,7 @@ canvas.qr { display: block; margin: 0 auto; width: 240px; height: 240px; border:
 label.btn { color: #fff; font-size: 16px; margin: 0; }
 .tag { display: inline-block; font-size: 12px; padding: 2px 9px; border-radius: 99px; font-weight: 600; }
 .tag.ok { background: #dcefe3; color: var(--green); } .tag.wait { background: #fbe8c8; color: #8a5a00; } .tag.bad { background: #f6dcd5; color: var(--bad); }
+.modal { position: fixed; inset: 0; background: rgba(35,33,28,.55); display: flex; align-items: flex-end; justify-content: center; z-index: 20; }
+.modal .sheet { background: #fff; width: 100%; max-width: 520px; border-radius: 18px 18px 0 0; padding: 18px 16px calc(16px + env(safe-area-inset-bottom)); max-height: 90vh; overflow: auto; }
+.modal .btn { margin-top: 8px; }
+.slip-img { display: block; max-width: 100%; max-height: 360px; margin: 0 auto 6px; border: 1px solid var(--line); border-radius: 10px; }

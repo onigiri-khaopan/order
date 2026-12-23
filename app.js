@@ -81,7 +81,8 @@ async function submit() {
   if (!name) return showErr('กรุณาใส่ชื่อ');
   if (!contact) return showErr('กรุณาใส่ชื่อ LINE หรือเบอร์โทร ให้ร้านติดต่อกลับได้');
   const items = menu.filter((m) => qty[m.id] > 0).map((m) => ({ id: m.id, qty: qty[m.id] }));
-  const place = $('place').value.trim(), note = $('note').value.trim();
+  const place = $('place').value.trim(), note = $('note').value.trim(), time = $('time').value.trim(), date = $('date').value;
+  if (!(await review({ items, name, contact, date, time, place, note }))) return;
   btn.disabled = true; btn.textContent = 'กำลังส่ง…';
   const { data, error } = await db.rpc('place_order', {
     p_customer: name, p_contact: contact, p_pickup_date: $('date').value, p_pickup_time: $('time').value.trim(),
@@ -90,6 +91,31 @@ async function submit() {
   if (error) { btn.disabled = false; btn.textContent = 'ไปจ่ายเงิน →'; return showErr(error.message || 'ส่งไม่สำเร็จ ลองใหม่อีกครั้ง'); }
   history.replaceState(null, '', '?o=' + data.token);
   showOrder(data.token);
+}
+
+// หน้าต่างให้ลูกค้าเช็คออเดอร์ก่อนกดยืนยัน คืน true ถ้ากดยืนยัน
+function review({ items, name, contact, date, time, place, note }) {
+  return new Promise((resolve) => {
+    const lines = items.map((i) => { const m = menu.find((x) => x.id === i.id); return { name: m.name, qty: i.qty, sub: i.qty * m.price }; });
+    const total = lines.reduce((t, l) => t + l.sub, 0), n = lines.reduce((t, l) => t + l.qty, 0);
+    const box = document.createElement('div');
+    box.className = 'modal';
+    box.innerHTML = `<div class="sheet" role="dialog" aria-modal="true" aria-labelledby="rvT">
+      <h2 id="rvT">เช็คออเดอร์ก่อนยืนยัน</h2>
+      <table>${lines.map((l) => `<tr><td>${esc(l.name)} ×${l.qty}</td><td class="num">${baht(l.sub)}</td></tr>`).join('')}
+        <tr><td><b>รวม ${n} ชิ้น</b></td><td class="num"><b>${baht(total)} บาท</b></td></tr></table>
+      <p class="small"><b>รับ</b> ${esc(dateLabel(date))}${time ? ' ' + esc(time) : ''}${place ? `<br><b>ที่อยู่/จุดรับ</b> ${esc(place)}` : ''}<br><b>ชื่อ</b> ${esc(name)} • ${esc(contact)}${note ? `<br><b>หมายเหตุ</b> ${esc(note)}` : ''}</p>
+      <p class="small muted">กดยืนยันแล้วจะได้ QR พร้อมเพย์ยอด ${baht(total)} บาท โอนแล้วแนบสลิปภายใน 30 นาที ร้านถึงจะเริ่มทำ</p>
+      <button class="btn block" id="rvOk">ยืนยันสั่ง และไปจ่ายเงิน</button>
+      <button class="btn ghost block" id="rvBack">กลับไปแก้</button>
+    </div>`;
+    document.body.appendChild(box);
+    const close = (v) => { box.remove(); resolve(v); };
+    box.querySelector('#rvOk').onclick = () => close(true);
+    box.querySelector('#rvBack').onclick = () => close(false);
+    box.onclick = (e) => { if (e.target === box) close(false); };
+    box.querySelector('#rvOk').focus();
+  });
 }
 
 // ---------- หน้าจ่ายเงิน / สถานะออเดอร์ ----------
@@ -109,8 +135,30 @@ async function showOrder(token) {
   const lineBtn = `<a class="btn line block" href="https://line.me/R/oaMessage/@830dlfjy/?${encodeURIComponent(lineSummary)}">ทักแชทร้านใน LINE</a>`;
   const keep = `<p class="center small muted">เก็บลิงก์หน้านี้ไว้ (บุ๊กมาร์กหรือแคปหน้าจอ) เปิดดูสถานะออเดอร์ได้ตลอด</p>`;
 
-  if (o.pay === 'awaiting' || o.pay === 'expired') {
-    const expired = o.pay === 'expired';
+  const slipCard = (title) => `<div class="card" id="slipCard">
+        <h2>${title}</h2>
+        <div id="slipPick"><label class="btn block" for="slip">📎 เลือกรูปสลิป</label></div>
+        <div id="slipPrev" hidden>
+          <img id="slipImg" class="slip-img" alt="รูปสลิปที่เลือก">
+          <button class="btn block" id="slipSend">ยืนยันส่งสลิป</button>
+          <label class="btn ghost block" for="slip">เปลี่ยนรูป</label>
+        </div>
+        <input type="file" id="slip" accept="image/*" hidden>
+        <p class="small muted">ใช้รูปสลิปที่แอปธนาคารบันทึกให้ (ต้องเห็น QR บนสลิป) ระบบจะเช็คว่าเป็นสลิปจริงและไม่เคยใช้มาก่อน</p>
+        <div class="err" id="err" hidden></div>
+      </div>`;
+  if (o.pay === 'expired') {
+    app.innerHTML = `
+      <div class="card center"><div class="ok-icon">⌛</div><h2>หมดเวลาโอน</h2>
+        <p class="small">ออเดอร์ #${o.id} ไม่ได้แนบสลิปภายใน 30 นาที ระบบเลยยกเลิกให้แล้ว</p>
+        <p class="small muted">ถ้ายังไม่ได้โอน <a href="./">สั่งใหม่ได้ที่นี่</a></p></div>
+      ${slipCard('โอนไปแล้ว? แนบสลิปตรงนี้ ร้านจะเปิดออเดอร์คืนให้')}
+      <div class="card small">${table}<p>รับ${esc(when)}</p></div>
+      ${lineBtn}${keep}`;
+    bindSlip(token);
+    return;
+  }
+  if (o.pay === 'awaiting') {
     app.innerHTML = `
       <div class="card center">
         <h2>ออเดอร์ #${o.id} • จ่าย ${baht(o.total)} บาท</h2>
@@ -119,14 +167,9 @@ async function showOrder(token) {
         <div class="amount">${baht(o.total)} บาท</div>
         <p class="small">สแกนด้วยแอปธนาคารไหนก็ได้ ยอดใส่ไว้ให้แล้ว<br>จ่ายบนมือถือเครื่องนี้: กด "บันทึก QR" แล้วเปิดรูปในแอปธนาคาร</p>
         <a class="btn ghost block" id="saveQr" download="khaopan-order-${o.id}.png">บันทึก QR</a>
-        <p class="small ${expired ? 'err' : 'muted'}" id="left"></p>
+        <p class="small muted" id="left"></p>
       </div>
-      <div class="card">
-        <h2>โอนแล้ว แนบสลิปตรงนี้</h2>
-        <label class="btn block" for="slip">📎 เลือกรูปสลิป</label>
-        <input type="file" id="slip" accept="image/*" hidden>
-        <div class="err" id="err" hidden></div>
-      </div>
+      ${slipCard('โอนแล้ว แนบสลิปตรงนี้')}
       <div class="card small">${table}<p>รับ${esc(when)}</p></div>
       ${lineBtn}${keep}`;
     const mod = await import('https://esm.sh/qrcode@1.5.4');
@@ -137,12 +180,12 @@ async function showOrder(token) {
     const left = document.getElementById('left');
     const tick = () => {
       const ms = new Date(o.expires_at) - Date.now();
-      if (ms <= 0) { left.className = 'small err'; left.textContent = 'เกิน 30 นาทีแล้ว ถ้าโอนแล้วยังแนบสลิปได้ ร้านจะเช็คให้ ถ้ายังไม่โอน กรุณาทักแชทร้านก่อน'; clearInterval(tickTimer); return; }
+      if (ms <= 0) { clearInterval(tickTimer); showOrder(token); return; }
       const m = Math.floor(ms / 60000), s = Math.floor(ms / 1000) % 60;
       left.textContent = `แนบสลิปภายใน ${m}:${String(s).padStart(2, '0')} นาที`;
     };
     tick(); tickTimer = setInterval(tick, 1000);
-    document.getElementById('slip').onchange = (e) => uploadSlip(token, e.target.files[0]);
+    bindSlip(token);
     return;
   }
 
@@ -168,22 +211,45 @@ async function showOrder(token) {
   if (o.pay === 'slip' && o.status !== 'cancelled') pollTimer = setTimeout(() => showOrder(token), 20000);
 }
 
-async function uploadSlip(token, file) {
-  const err = document.getElementById('err');
-  if (!file) return;
-  err.hidden = true;
-  if (file.size > 6 * 1024 * 1024) { err.textContent = 'รูปใหญ่เกิน 6 MB'; err.hidden = false; return; }
-  const lbl = document.querySelector('label[for="slip"]');
-  lbl.textContent = 'กำลังส่งสลิป…';
-  const fd = new FormData(); fd.append('token', token); fd.append('file', file);
+// ย่อรูปเป็น JPEG ไม่เกิน 1000px (ไฟล์เล็ก ส่งเร็ว และเซิร์ฟเวอร์อ่าน QR ได้)
+async function toJpeg(file) {
   try {
-    const r = await fetch(SLIP_FN, { method: 'POST', body: fd });
-    const j = await r.json().catch(() => ({}));
-    if (!r.ok) throw new Error(j.error || 'ส่งไม่สำเร็จ ลองใหม่อีกครั้ง');
-    showOrder(token);
-  } catch (e) {
-    lbl.textContent = '📎 เลือกรูปสลิป'; err.textContent = e.message; err.hidden = false;
-  }
+    const bm = await createImageBitmap(file);
+    const k = Math.min(1, 1000 / Math.max(bm.width, bm.height));
+    const c = document.createElement('canvas'); c.width = Math.round(bm.width * k); c.height = Math.round(bm.height * k);
+    const x = c.getContext('2d'); x.fillStyle = '#fff'; x.fillRect(0, 0, c.width, c.height); x.drawImage(bm, 0, 0, c.width, c.height);
+    const b = await new Promise((r) => c.toBlob(r, 'image/jpeg', 0.9));
+    return b ? new File([b], 'slip.jpg', { type: 'image/jpeg' }) : file;
+  } catch { return file; }
+}
+
+function bindSlip(token) {
+  const $ = (id) => document.getElementById(id);
+  let picked = null;
+  $('slip').onchange = (e) => {
+    const f = e.target.files[0]; if (!f) return;
+    picked = f; $('err').hidden = true;
+    $('slipImg').src = URL.createObjectURL(f);
+    $('slipPick').hidden = true; $('slipPrev').hidden = false;
+    $('slipSend').disabled = false; $('slipSend').textContent = 'ยืนยันส่งสลิป';
+    e.target.value = '';
+  };
+  $('slipSend').onclick = async () => {
+    if (!picked) return;
+    const btn = $('slipSend'), err = $('err');
+    btn.disabled = true; btn.textContent = 'กำลังตรวจสลิป…'; err.hidden = true;
+    const fd = new FormData(); fd.append('token', token); fd.append('file', await toJpeg(picked));
+    try {
+      const r = await fetch(SLIP_FN, { method: 'POST', body: fd });
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error(j.error || 'ส่งไม่สำเร็จ ลองใหม่อีกครั้ง');
+      showOrder(token);
+    } catch (e) {
+      btn.disabled = false; btn.textContent = 'ยืนยันส่งสลิป';
+      err.innerHTML = `${esc(e.message)}<br><span class="muted">ถ้าแน่ใจว่าเป็นสลิปจริงแต่ส่งไม่ผ่าน กด "ทักแชทร้านใน LINE" ด้านล่างแล้วส่งสลิปในแชทได้เลย</span>`;
+      err.hidden = false;
+    }
+  };
 }
 
 load();
